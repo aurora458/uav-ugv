@@ -4,7 +4,7 @@
 # 核心优化：修复任务集中分配+奖励过大+标准差高问题
 # 新增优化：链式距离计算 + 时间拥堵惩罚 + 54维状态空间
 # pzh:增加全局任务队列模式，已经比rmf的原生算法快了，9min11s < 9min32s,此外纯贪心耗时14分45秒
-# 结果在PPO17
+# 结果在PPO17 rl_dispatching_tb_log/best/dispatching_ppo_final_17_best.zip
 import sys
 import os
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -379,7 +379,7 @@ class RLDispatcherNode(Node):
         self.get_logger().info("✅ ROS 接口连接完成")
 
     def _init_rl_model(self):
-        model_path = "./rl_models/dispatching_ppo_final"
+        model_path = "./rl_dispatching_tb_log/best/dispatching_ppo_final_17_best"
         log_dir = "./rl_dispatching_tb_log/"
         
         if self.mode == "train":
@@ -454,7 +454,7 @@ class RLDispatcherNode(Node):
         mean_reward, std_reward = evaluate_policy(self.model, self.eval_env, n_eval_episodes=10)
         self.get_logger().info(f"📊 最终模型评估：平均奖励={mean_reward:.2f}，标准差={std_reward:.2f}")
         
-        self.model.save("./rl_models/dispatching_ppo_final")
+        self.model.save("./rl_models/dispatching_ppo_final")  
         self.get_logger().info("💾 模型已保存！")
         rclpy.shutdown()
 

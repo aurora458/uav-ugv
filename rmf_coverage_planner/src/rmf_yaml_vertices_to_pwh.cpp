@@ -102,7 +102,8 @@ int main()
             }
 
             // 3.1 选择 sweep 方向
-            Direction_2 sweep_dir(0.0,-1.0);
+            // Direction_2 sweep_dir(0.0,-1.0);  // 竖直方向扫描
+            Direction_2 sweep_dir(-1.0,-1.0);
             // polygon_coverage_planning::findBestSweepDir(
             //     cells[i], &sweep_dir);
 

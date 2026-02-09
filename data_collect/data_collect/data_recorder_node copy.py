@@ -1,220 +1,311 @@
+#!/usr/bin/env python3
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
-from rosgraph_msgs.msg import Clock
-from rmf_fleet_msgs.msg import FleetState, RobotState
-from rmf_task_msgs.msg import TaskSummary, ApiRequest
-from std_msgs.msg import String
-import json
+from rclpy.qos import QoSProfile, QoSReliabilityPolicy, QoSHistoryPolicy
 import csv
 import os
 from datetime import datetime
+import math
 from collections import defaultdict
+# 1.23 新增：导入退出事件相关消息，这个节点会设置实验序号（之前为了开五个进程搞的）
+from std_msgs.msg import String, Bool
+from rclpy.executors import ShutdownException
 
-class RMFDataRecorder(Node):
+# 导入消息类型
+from rmf_fleet_msgs.msg import FleetState
+from rosgraph_msgs.msg import Clock
+
+class RMFExperimentDataRecorder(Node):
     def __init__(self):
-        super().__init__('rmf_data_recorder')
+        super().__init__('rmf_experiment_data_recorder')
+        self.get_logger().info("🚀 初始化RMF实验数据收集节点（适配时间戳采集）...")
+        
+        # 1. 设置use_sim_time
+        try:
+            sim_time_param = rclpy.parameter.Parameter("use_sim_time", rclpy.Parameter.Type.BOOL, True)
+            self.set_parameters([sim_time_param])
+            self.get_logger().info(f"✅ use_sim_time已设置为：{self.get_parameter('use_sim_time').value}")
+        except Exception as e:
+            self.get_logger().warn(f"⚠️ 设置use_sim_time警告：{e}")
+        
+        # 2. 算法类型参数
+        self.declare_parameter("algorithm_type", "tan_xin")
+        self.algorithm_type = self.get_parameter("algorithm_type").value
+        self.get_logger().info(f"🔧 当前算法类型：{self.algorithm_type}")
+        
+        # ====== 新增：实验序号参数 ======
+        self.declare_parameter("experiment_id", 1)
+        self.experiment_id = self.get_parameter("experiment_id").value
+        self.get_logger().info(f"🔢 当前实验序号：{self.experiment_id}")
 
-        # 使用 reliable QoS 以兼容 /clock（通常来自 Gazebo/Ignition）
-        qos_reliable = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
-
-        # 订阅话题
-        self.create_subscription(Clock, '/clock', self.clock_callback, qos_reliable)
-        self.create_subscription(FleetState, '/fleet_states', self.fleet_state_callback, qos_reliable)
-        self.create_subscription(TaskSummary, '/task_summaries', self.task_summary_callback, qos_reliable)
-        self.create_subscription(ApiRequest, '/task_api_requests', self.api_request_callback, qos_reliable)
-        self.create_subscription(String, '/custom_task_completion', self.custom_completion_callback, qos_reliable)
-        # === 新增：订阅 task_monitor 的 start 信号 ===
-        self.create_subscription(String, '/task_monitor/start', self.task_start_callback, qos_reliable)
-
-        # 缓存
-        self.current_sim_time = 0.0
-        self.robot_pos_cache = {}  # robot_name -> (x, y)
-        self.task_info_cache = {}  # task_id -> dict
-        self.distance_ok_cache = defaultdict(float)  # task_id -> accumulated time (sec) within 2m
-
-        # 航点坐标（必须与 task_monitor.cpp 一致！）
+        # 3. CSV配置
+        self.csv_dir = "/home/suda/drone_ugv_ws/src/data_collect/experiment_results"
+        os.makedirs(self.csv_dir, exist_ok=True)
+      
+        # ====== 修改后 ======
+        self.csv_filename = f"{self.csv_dir}/{self.algorithm_type}_experiment_{self.experiment_id}_data_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        self.csv_header = [
+            "time", "algorithm_type", "total_experiment_time",
+            "total_tasks", "completed_tasks", "completion_rate",
+            "avg_wait_time", "max_wait_time", "min_wait_time",
+            "avg_completion_time", "total_movement_distance",
+            "robot_0_task_count", "robot_1_task_count", "robot_2_task_count",
+            "robot_0_distance", "robot_1_distance", "robot_2_distance",
+            "robot_0_idle_ratio", "robot_1_idle_ratio", "robot_2_idle_ratio",
+            "active_tasks"
+        ]
+        self._init_csv()
+        
+        # 4. 航点坐标
         self.waypoint_coords = {
+            "junction_n01": (1.57, -45.93),
             "n08": (59.61, -7.42),
+            "n14": (80.84, -28.52),
+            "n13": (84.44, -4.94),
+            "n23": (182.80, -42.30),
+            "west_koi_pond": (34.32, -10.13),
+            "s08": (96.61, -50.50),
+            "s10": (122.10, -46.68),
             "s11": (152.73, -43.00),
-            "s07": (139.88, -30.15),
-            "s05": (127.03, -17.30),
-            "s03": (114.18, -4.45),
-            "n01": (101.33, 8.40),
-            "n03": (88.48, 21.25),
-            "n05": (75.63, 34.10),
+            "junction_south_west": (84.56, -38.81)
         }
+        
+        # 5. 核心数据缓存
+        self.current_sim_time = 0.0
+        self.experiment_start_time = self.current_sim_time
+        self.task_data = {}
+        self.robot_last_pos = {}
+        self.robot_total_dist = defaultdict(float)
+        self.robot_task_count = defaultdict(int)
+        self.robot_busy_time = defaultdict(float)
+        self.robot_last_status = defaultdict(bool)
+        self.last_callback_time = 0.0
+        # 新增：标记是否已完成100%（避免重复触发）
+        self.is_experiment_complete = False
+        # 新增：发布完成事件（供launch监听）
+        self.completion_pub = self.create_publisher(Bool, '/experiment_complete', 10)
+        
+        # 6. QoS配置
+        self.qos_profile = QoSProfile(
+            reliability=QoSReliabilityPolicy.BEST_EFFORT,
+            history=QoSHistoryPolicy.KEEP_LAST,
+            depth=1000
+        )
+        
+        # 7. 订阅核心话题
+        self.create_subscription(Clock, '/clock', self.clock_callback, self.qos_profile)
+        self.create_subscription(FleetState, '/fleet_states', self.fleet_state_callback, self.qos_profile)
+        self.create_subscription(String, '/task_monitor/start', self.task_publish_callback, self.qos_profile)
+        self.create_subscription(String, '/custom_task_completion', self.task_complete_callback, self.qos_profile)
+        
+        # 8. 定时写入CSV（5秒一次）
+        self.write_timer = self.create_timer(5.0, self.write_experiment_data)
+        
+        self.get_logger().info(f"✅ 实验{self.experiment_id} | 数采节点初始化完成！CSV文件：{self.csv_filename}")
 
-        # CSV 设置
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.csv_path = f"/home/suda/drone_ugv_ws/src/data_collect/rmf_task_data_{timestamp}.csv"
-        self.last_write_time = -10.0  # 确保首次写入
-        self.write_interval = 2.0  # 每2秒写一次
 
-        # 写入表头
-        with open(self.csv_path, mode='w', newline='') as f:
-            writer = csv.writer(f)
-            writer.writerow([
-                "sim_time", "task_id", "target_waypoint", "target_x", "target_y",
-                "robot_name", "robot_x", "robot_y", "distance_to_target", "distance_ok_duration",
-                "task_status", "task_start_time", "task_complete_time", "cube_delete_result"
-            ])
-
-        self.get_logger().info(f"RMF Data Recorder started. Saving to {self.csv_path}")
+    def _init_csv(self):
+        """初始化CSV表头"""
+        with open(self.csv_filename, 'w', newline='', encoding='utf-8') as f:
+            writer = csv.DictWriter(f, fieldnames=self.csv_header)
+            writer.writeheader()
 
     def clock_callback(self, msg):
+        """更新仿真时间"""
         self.current_sim_time = msg.clock.sec + msg.clock.nanosec / 1e9
+        if self.experiment_start_time == 0.0:
+            self.experiment_start_time = self.current_sim_time
 
-    def fleet_state_callback(self, msg):
-        if msg.name != "deliveryRobot":
-            return  # 只关心 deliveryRobot 车队
-        for robot in msg.robots:
-            if robot.name:
-                x = robot.location.x
-                y = robot.location.y
-                self.robot_pos_cache[robot.name] = (x, y)
-
-                # 如果该机器人正在执行 red_cube_ 任务，更新关联
-                if robot.task_id and robot.task_id.startswith("red_cube_"):
-                    if robot.task_id not in self.task_info_cache:
-                        self.task_info_cache[robot.task_id] = {
-                            "robot_name": robot.name,
-                            "target_waypoint": None,
-                            "target_x": None,
-                            "target_y": None,
-                            "task_start_time": None,  # 将由 /task_monitor/start 填充
-                            "task_complete_time": None,
-                            "status": "ASSIGNED",
-                            "cube_delete_result": ""
-                        }
-                    else:
-                        self.task_info_cache[robot.task_id]["robot_name"] = robot.name
-
-    def api_request_callback(self, msg):
-        try:
-            payload = json.loads(msg.json_msg)
-            task_id = payload.get("task_id")
-            if not task_id or not task_id.startswith("red_cube_"):
-                return  # 忽略非自定义任务
-
-            # 提取目标航点（假设在 request 描述中）
-            # 注意：你的 task_monitor 是从 /task_monitor/start 获取 waypoint，
-            # 所以此处仅作备用，不强制设置 target
-            # 实际 target 由 /task_monitor/start 设置
-        except Exception as e:
-            self.get_logger().warn(f"Failed to parse ApiRequest: {e}")
-
-    def task_start_callback(self, msg):
-        """新增：接收 /task_monitor/start 消息，格式: 'red_cube_n08,n08'"""
-        parts = msg.data.strip().split(',')
-        if len(parts) < 2:
-            self.get_logger().warn(f"Invalid /task_monitor/start format: {msg.data}")
+    def task_publish_callback(self, msg):
+        """接收任务发布消息"""
+        data = msg.data.split(",")
+        if len(data) < 2:
+            self.get_logger().warn(f"⚠️ 无效的任务发布格式：{msg.data}")
             return
-        task_id = parts[0]
-        waypoint = parts[1]
-
+        
+        task_id = data[0].strip()
+        waypoint = data[1].strip()
+        
         if not task_id.startswith("red_cube_"):
             return
+        
+        self.task_data[task_id] = {
+            "publish_time": self.current_sim_time,
+            "complete_time": 0.0,
+            "waypoint": waypoint,
+            "robot": "",
+            "is_completed": False,
+            "wait_time": 0.0,
+            "completion_time": 0.0
+        }
+        self.get_logger().info(f"📥 实验{self.experiment_id} | 任务发布：{task_id} | 航点：{waypoint} | 发布时间：{self.current_sim_time:.2f}秒")
 
-        if waypoint not in self.waypoint_coords:
-            self.get_logger().warn(f"Unknown waypoint: {waypoint}")
+    def task_complete_callback(self, msg):
+        """接收任务完成消息"""
+        data = msg.data.split(",")
+        if len(data) < 4:
+            self.get_logger().warn(f"⚠️ 无效的任务完成格式：{msg.data}")
             return
-
-        x, y = self.waypoint_coords[waypoint]
-        if task_id not in self.task_info_cache:
-            self.task_info_cache[task_id] = {
-                "robot_name": None,
-                "target_waypoint": waypoint,
-                "target_x": x,
-                "target_y": y,
-                "task_start_time": self.current_sim_time,
-                "task_complete_time": None,
-                "status": "MONITORING",
-                "cube_delete_result": ""
-            }
+        
+        task_id = data[0].strip()
+        robot_name = data[1].strip()
+        waypoint = data[2].strip()
+        complete_time_sec = self.current_sim_time
+        
+        if task_id in self.task_data:
+            # 关键修复：只计数一次
+            if not self.task_data[task_id]["is_completed"]:
+                self.task_data[task_id]["complete_time"] = complete_time_sec
+                self.task_data[task_id]["robot"] = robot_name
+                self.task_data[task_id]["is_completed"] = True
+                self.task_data[task_id]["wait_time"] = complete_time_sec - self.task_data[task_id]["publish_time"]
+                self.robot_task_count[robot_name] += 1
+                self.get_logger().info(f"✅ 实验{self.experiment_id} | 任务完成：{task_id} | 执行机器人：{robot_name} | 等待时间：{self.task_data[task_id]['wait_time']:.2f}秒")
+            else:
+                self.get_logger().warn(f"⚠️ 任务 {task_id} 已完成，跳过重复计数")
         else:
-            # 更新或确认
-            self.task_info_cache[task_id].update({
-                "target_waypoint": waypoint,
-                "target_x": x,
-                "target_y": y,
-                "task_start_time": self.current_sim_time,
-                "status": "MONITORING"
-            })
+            self.get_logger().warn(f"⚠️ 任务 {task_id} 未找到发布记录，跳过计数")
 
-    def custom_completion_callback(self, msg):
-        """处理 /custom_task_completion，格式: 'task_id,robot_name,waypoint,timestamp'"""
-        parts = msg.data.strip().split(',')
-        if len(parts) < 3:
+
+    def fleet_state_callback(self, msg):
+        """更新机器人状态"""
+        if msg.name != "deliveryRobot":
             return
-        task_id = parts[0]
-        if task_id in self.task_info_cache:
-            self.task_info_cache[task_id]["task_complete_time"] = self.current_sim_time
-            self.task_info_cache[task_id]["cube_delete_result"] = "成功"
-            self.task_info_cache[task_id]["status"] = "COMPLETED"
+        
+        if self.last_callback_time == 0.0:
+            self.last_callback_time = self.current_sim_time
+        time_delta = self.current_sim_time - self.last_callback_time
+        self.last_callback_time = self.current_sim_time
+        
+        for robot in msg.robots:
+            robot_name = robot.name
+            current_pos = (robot.location.x, robot.location.y)
+            
+            if robot_name in self.robot_last_pos:
+                last_x, last_y = self.robot_last_pos[robot_name]
+                delta_dist = math.hypot(current_pos[0]-last_x, current_pos[1]-last_y)
+                self.robot_total_dist[robot_name] += delta_dist
+            self.robot_last_pos[robot_name] = current_pos
+            
+            current_busy = (robot.task_id != "")
+            if current_busy:
+                self.robot_busy_time[robot_name] += time_delta
+            self.robot_last_status[robot_name] = current_busy
 
-    def task_summary_callback(self, msg):
-        # 可选：用于对比，但不作为主要完成依据
-        pass
+    def write_experiment_data(self):
+        """写入数据 + 检查完成率 + 完整日志输出"""
+        # 基础统计
+        total_tasks = len(self.task_data)
+        completed_tasks = sum(1 for t in self.task_data.values() if t["is_completed"])
+        total_experiment_time = self.current_sim_time - self.experiment_start_time
+        completion_rate = (completed_tasks / total_tasks) * 100 if total_tasks > 0 else 0.0
+        
+        # 等待时间统计
+        wait_times = [t["wait_time"] for t in self.task_data.values() if t["is_completed"] and t["wait_time"] > 0]
+        avg_wait_time = sum(wait_times) / len(wait_times) if wait_times else 0.0
+        max_wait_time = max(wait_times) if wait_times else 0.0
+        min_wait_time = min(wait_times) if wait_times else 0.0
+        
+        # 平均完成时间
+        avg_completion_time = avg_wait_time
+        
+        # 总移动距离
+        total_movement_dist = sum(self.robot_total_dist.values())
+        
+        # 机器人空闲占比
+        robot_idle_ratio = {}
+        for robot in ["deliveryRobot_0", "deliveryRobot_1", "deliveryRobot_2"]:
+            if total_experiment_time <= 0:
+                robot_idle_ratio[robot] = 0.0
+            else:
+                busy_time = self.robot_busy_time.get(robot, 0.0)
+                robot_idle_ratio[robot] = (total_experiment_time - busy_time) / total_experiment_time
+        
+        # 组装数据
+        data = {
+            "time": datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            "algorithm_type": self.algorithm_type,
+            "total_experiment_time": round(total_experiment_time, 2),
+            "total_tasks": total_tasks,
+            "completed_tasks": completed_tasks,
+            "completion_rate": round(completion_rate, 2),
+            "avg_wait_time": round(avg_wait_time, 2),
+            "max_wait_time": round(max_wait_time, 2),
+            "min_wait_time": round(min_wait_time, 2),
+            "avg_completion_time": round(avg_completion_time, 2),
+            "total_movement_distance": round(total_movement_dist, 2),
+            "robot_0_task_count": self.robot_task_count.get("deliveryRobot_0", 0),
+            "robot_1_task_count": self.robot_task_count.get("deliveryRobot_1", 0),
+            "robot_2_task_count": self.robot_task_count.get("deliveryRobot_2", 0),
+            "robot_0_distance": round(self.robot_total_dist.get("deliveryRobot_0", 0), 2),
+            "robot_1_distance": round(self.robot_total_dist.get("deliveryRobot_1", 0), 2),
+            "robot_2_distance": round(self.robot_total_dist.get("deliveryRobot_2", 0), 2),
+            "robot_0_idle_ratio": round(robot_idle_ratio.get("deliveryRobot_0", 0.0) * 100, 2),
+            "robot_1_idle_ratio": round(robot_idle_ratio.get("deliveryRobot_1", 0.0) * 100, 2),
+            "robot_2_idle_ratio": round(robot_idle_ratio.get("deliveryRobot_2", 0.0) * 100, 2),
+            "active_tasks": total_tasks - completed_tasks
+        }
+        
+        # 写入CSV（即使完成100%也先写入最后一条数据）
+        with open(self.csv_filename, 'a', newline='', encoding='utf-8') as f:
+            writer = csv.DictWriter(f, fieldnames=self.csv_header)
+            writer.writerow(data)
+        
+        # ===================== 恢复完整日志输出 =====================
+        self.get_logger().info(f"\n📊 实验{self.experiment_id} | 数据快照（{self.algorithm_type}）：")
+        self.get_logger().info(f"   实验总耗时：{total_experiment_time:.2f}秒 | 总任务数：{total_tasks} | 完成数：{completed_tasks} | 完成率：{completion_rate:.2f}%")
+        self.get_logger().info(f"   等待时间：均值{avg_wait_time:.2f}秒 | 最大值{max_wait_time:.2f}秒 | 最小值{min_wait_time:.2f}秒")
+        self.get_logger().info(f"   平均完成时间：{avg_completion_time:.2f}秒 | 总移动距离：{total_movement_dist:.2f}米")
+        # 恢复机器人详细数据打印
+        self.get_logger().info(f"   机器人任务数：0:{self.robot_task_count.get('deliveryRobot_0',0)} 1:{self.robot_task_count.get('deliveryRobot_1',0)} 2:{self.robot_task_count.get('deliveryRobot_2',0)}")
+        self.get_logger().info(f"   机器人移动距离：0:{self.robot_total_dist.get('deliveryRobot_0',0):.2f} 1:{self.robot_total_dist.get('deliveryRobot_1',0):.2f} 2:{self.robot_total_dist.get('deliveryRobot_2',0):.2f}米")
+        self.get_logger().info(f"   机器人空闲占比：0:{robot_idle_ratio.get('deliveryRobot_0',0.0)*100:.2f}% 1:{robot_idle_ratio.get('deliveryRobot_1',0.0)*100:.2f}% 2:{robot_idle_ratio.get('deliveryRobot_2',0.0)*100:.2f}%")
+        
+        # ===================== 优化完成逻辑 =====================
+        # 检查完成率是否100%且有任务（写入最后一条数据后再触发）
+        if total_tasks > 0 and completion_rate == 100.0 and not self.is_experiment_complete:
+            self.is_experiment_complete = True
+            self.get_logger().info(f"\n🎉 实验{self.experiment_id} | 所有任务已100%完成！停止数据记录...")
+            
+            # 发布完成事件
+            complete_msg = Bool()
+            complete_msg.data = True
+            self.completion_pub.publish(complete_msg)
+            
+            # 保存最后一条数据后，延迟关闭定时器（确保数据写入完成）
+            self.create_timer(3.0, self.stop_recording)
 
-    def timer_callback(self):
-        if self.current_sim_time - self.last_write_time < self.write_interval:
-            return
+    def stop_recording(self):
+        """停止记录（不立即退出，确保数据写入）"""
+        # 停止定时器（不再写入新数据）
+        self.write_timer.cancel()
+        self.get_logger().info(f"💾 实验{self.experiment_id} | 最终数据已保存至：{self.csv_filename}")
+        self.get_logger().info(f"📈 实验最终统计：")
+        self.get_logger().info(f"   总任务数：{len(self.task_data)} | 完成率：100%")
+        self.get_logger().info(f"   机器人0：任务数{self.robot_task_count.get('deliveryRobot_0',0)} | 移动距离{self.robot_total_dist.get('deliveryRobot_0',0):.2f}米 | 空闲占比{self.robot_busy_time.get('deliveryRobot_0',0.0)/self.current_sim_time*100:.2f}%")
+        self.get_logger().info(f"   机器人1：任务数{self.robot_task_count.get('deliveryRobot_1',0)} | 移动距离{self.robot_total_dist.get('deliveryRobot_1',0):.2f}米 | 空闲占比{self.robot_busy_time.get('deliveryRobot_1',0.0)/self.current_sim_time*100:.2f}%")
+        self.get_logger().info(f"   机器人2：任务数{self.robot_task_count.get('deliveryRobot_2',0)} | 移动距离{self.robot_total_dist.get('deliveryRobot_2',0):.2f}米 | 空闲占比{self.robot_busy_time.get('deliveryRobot_2',0.0)/self.current_sim_time*100:.2f}%")
+        self.get_logger().info("🛑 数据收集节点已停止记录，等待系统重启...")
 
-        self.last_write_time = self.current_sim_time
-
-        rows_to_write = []
-        for task_id, info in self.task_info_cache.items():
-            # 只记录有目标且已分配机器人的任务
-            if info["target_x"] is None or info["robot_name"] is None:
-                continue
-
-            robot_name = info["robot_name"]
-            if robot_name not in self.robot_pos_cache:
-                continue
-
-            rx, ry = self.robot_pos_cache[robot_name]
-            tx, ty = info["target_x"], info["target_y"]
-            distance = ((rx - tx)**2 + (ry - ty)**2)**0.5
-
-            # 更新 distance_ok_duration（每2秒累加2秒，若距离<2）
-            if distance < 2.0:
-                self.distance_ok_cache[task_id] += self.write_interval
-
-            rows_to_write.append([
-                round(self.current_sim_time, 3),
-                task_id,
-                info["target_waypoint"],
-                round(tx, 3),
-                round(ty, 3),
-                robot_name,
-                round(rx, 3),
-                round(ry, 3),
-                round(distance, 3),
-                round(self.distance_ok_cache[task_id], 3),
-                info["status"],
-                round(info["task_start_time"], 3) if info["task_start_time"] else "",
-                round(info["task_complete_time"], 3) if info["task_complete_time"] else "",
-                info["cube_delete_result"]
-            ])
-
-        if rows_to_write:
-            with open(self.csv_path, mode='a', newline='') as f:
-                writer = csv.writer(f)
-                writer.writerows(rows_to_write)
+    def shutdown_node(self):
+        """安全关闭节点（仅在外部触发时调用）"""
+        self.get_logger().info("🛑 数据收集节点正常退出")
+        rclpy.shutdown()
 
 def main(args=None):
     rclpy.init(args=args)
-    node = RMFDataRecorder()
-    # 使用 timer 来定期写入（避免在回调中频繁写文件）
-    node.timer = node.create_timer(0.1, node.timer_callback)  # 高频检查，但受 write_interval 控制
+    node = RMFExperimentDataRecorder()
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
-        pass
+        # 手动终止时，保存最后数据
+        node.write_experiment_data()
+        node.get_logger().info("🛑 数采节点终止，已保存最后数据")
+    except ShutdownException:
+        node.get_logger().info("🛑 数采节点正常退出（系统重启）")
     finally:
+        # 不主动调用shutdown，由launch控制
         node.destroy_node()
-        rclpy.shutdown()
 
 if __name__ == '__main__':
     main()

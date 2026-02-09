@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-# 1.22【消融实验】无队列排序 - 耗时10min9s
+# 1.22【消融实验】无队列排序 - 耗时10min9s 1.27怎么跑出来的模型似乎有问题，明明第一次的模型可以的，但是新训的模型要跑20min
 import sys
 import os
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
@@ -365,8 +365,8 @@ class RLDispatcherNode(Node):
         self.get_logger().info("✅ ROS 接口连接完成")
 
     def _init_rl_model(self):
-        model_path = "./rl_models/dispatching_ppo_final"
-        log_dir = "./rl_dispatching_tb_log/"
+        model_path = "./rl_models/dispatching_ppo_final_no_sort"    
+        log_dir = "./rl_dispatching_tb_log_no_sort/"
         
         if self.mode == "train":
             policy_kwargs = dict(
@@ -395,7 +395,7 @@ class RLDispatcherNode(Node):
                 clip_range=0.2
             )
 
-            self.checkpoint_callback = CheckpointCallback(save_freq=10000, save_path="./rl_models/", name_prefix="ppo")
+            self.checkpoint_callback = CheckpointCallback(save_freq=10000, save_path="./rl_models/no_sort/", name_prefix="ppo")
             self.stop_callback = StopTrainingOnRewardThreshold(reward_threshold=1000.0, verbose=1)
             
             self.eval_env = Monitor(MockRMFEnv())
@@ -403,7 +403,7 @@ class RLDispatcherNode(Node):
                 self.eval_env,
                 eval_freq=5000,
                 n_eval_episodes=5,
-                best_model_save_path="./rl_models/best/",
+                best_model_save_path="./rl_models/best/no_sort/",
                 verbose=1,
                 callback_after_eval=self.stop_callback,
                 deterministic=False,
@@ -440,7 +440,7 @@ class RLDispatcherNode(Node):
         mean_reward, std_reward = evaluate_policy(self.model, self.eval_env, n_eval_episodes=10)
         self.get_logger().info(f"📊 最终模型评估：平均奖励={mean_reward:.2f}，标准差={std_reward:.2f}")
         
-        self.model.save("./rl_models/dispatching_ppo_final")
+        self.model.save("./rl_models/dispatching_ppo_final_no_sort")
         self.get_logger().info("💾 模型已保存！")
         rclpy.shutdown()
 
