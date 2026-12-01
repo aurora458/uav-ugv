@@ -27,7 +27,9 @@ const facts = pairs => {
 let data = {};
 let loadError = '';
 let page = 'map';
-let mode = 'replay';
+const linkedMode = new URLSearchParams(window.location.search).get('mode');
+let explicitMode = linkedMode === 'live' || linkedMode === 'replay';
+let mode = explicitMode ? linkedMode : 'replay';
 
 let time = 0;
 let playing = false;
@@ -38,6 +40,13 @@ let live = {};
 let selectedRobotKey = null;
 let rosterSignature = '';
 const robotKey = robot => JSON.stringify([robot.fleet, robot.name]);
+const experimentNames = new Map([
+  ['greedy_live', '贪心调度（原发布设置）'],
+  ['greedy_matched_live', '贪心调度'],
+  ['round_robin_matched_live', '轮询调度'],
+  ['ppo_validated_live', '默认机场 PPO'],
+  ['full_ppo_matched_live', '完整 PPO']
+]);
 let pollTimer;
 let liveVersion = 0;
 
@@ -388,7 +397,7 @@ function renderLive() {
   progressLine.hidden = !experiment;
   if (experiment) {
     const pieces = [];
-    if (experiment.algorithm) pieces.push(experiment.algorithm);
+    if (experiment.algorithm) pieces.push(experimentNames.get(experiment.algorithm) || experiment.algorithm);
     if (finite(experiment.completed) && finite(experiment.total))
       pieces.push(
           '本轮已完成 ' + experiment.completed + ' / ' + experiment.total);
@@ -418,12 +427,30 @@ function renderLive() {
   }
   draw();
 }
+async function readLive() {
+  const res = await fetch('/api/live', {
+    cache: 'no-store', signal: AbortSignal.timeout(6500)
+  });
+  if (!res.ok) throw Error();
+  return res.json();
+}
+
+async function detectFleet() {
+  try {
+    const snapshot = await readLive();
+    if (explicitMode || !snapshot.enabled || !snapshot.connected || stale(snapshot.updatedAt)) return;
+    if (!Array.isArray(snapshot.robots) || !snapshot.robots.some(
+        robot => validPoint(robot) && !stale(robot.updatedAt ?? snapshot.updatedAt))) return;
+    live = snapshot;
+    switchMode('live');
+  } catch {
+    // An offline dashboard opens on the recorded navigation task.
+  }
+}
+
 async function poll(version) {
   try {
-    const res = await fetch(
-        '/api/live', {cache: 'no-store', signal: AbortSignal.timeout(6500)});
-    if (!res.ok) throw Error();
-    const body = await res.json();
+    const body = await readLive();
     if (version !== liveVersion) return;
     live = body;
   } catch {
@@ -458,15 +485,16 @@ function refreshMode() {
     renderReplay();
   draw();
 }
-function switchMode(next) {
+function switchMode(next, manual = false) {
+  if (manual) explicitMode = true;
   if (mode === next) return;
   stop();
   mode = next;
   reset();
   refreshMode();
 }
-$('replayMode').onclick = () => switchMode('replay');
-$('liveMode').onclick = () => switchMode('live');
+$('replayMode').onclick = () => switchMode('replay', true);
+$('liveMode').onclick = () => switchMode('live', true);
 function switchPage(next) {
   if (next !== 'exp') stopRun();
   stop();
@@ -746,5 +774,6 @@ async function boot() {
   if (mode === 'replay' && window.matchMedia('(max-width: 550px)').matches) {
     focusTask(.23);
   }
+  if (!explicitMode) detectFleet();
 }
 boot();
