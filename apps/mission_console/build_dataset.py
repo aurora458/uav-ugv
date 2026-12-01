@@ -1,6 +1,8 @@
 """Rebuild the dashboard map and verified replay from the recorded airport run."""
 import argparse
 import ast
+import csv
+import hashlib
 import json
 import math
 import re
@@ -99,10 +101,55 @@ def make_benchmarks(repo):
     return rows
 
 
+def summarize_run(label, csv_path, physics_step_ms):
+    path = Path(csv_path)
+    first_notification = None
+    all_notified = None
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            issued = int(row["total_tasks"])
+            elapsed = float(row["total_experiment_time"])
+            if first_notification is None and issued:
+                first_notification = elapsed
+            if issued == 8 and all_notified is None:
+                all_notified = elapsed
+            if issued == 8 and int(row["completed_tasks"]) == 8:
+                summary = dict(label=label, completed=8, total=8, elapsedSimSeconds=elapsed,
+                            totalDistanceMeters=float(row["total_movement_distance"]),
+                            releaseWindowSeconds=round(all_notified-first_notification, 2),
+                            physicsStepMs=float(physics_step_ms),
+                            csvSha256=hashlib.sha256(path.read_bytes()).hexdigest())
+                return summary
+    raise ValueError("Missing an eight-task completion record: " + str(path))
+
+
+def package_run(label, filename, step, archive_dir):
+    source = Path(filename).resolve()
+    result = summarize_run(label, source, step)
+    checksum = result["csvSha256"]
+    name = source.name if source.parent == archive_dir and re.fullmatch(
+        r"[a-z][a-z0-9-]*\.csv", source.name) else "run-" + checksum[:16] + ".csv"
+    archive_dir.mkdir(exist_ok=True)
+    target = archive_dir / name
+    if source != target:
+        contents = source.read_bytes()
+        if hashlib.sha256(contents).hexdigest() != checksum:
+            raise ValueError("The recorder file changed during export: " + str(source))
+        if target.exists() and target.read_bytes() != contents:
+            raise ValueError("A different archive already uses this name: " + name)
+        if not target.exists():
+            target.write_bytes(contents)
+    result["csv"] = "/data/runs/" + name
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--training", type=Path, help="optional local training summary JSON")
+    parser.add_argument("--run", nargs=3, action="append", default=[],
+                        metavar=("LABEL", "RECORDER_CSV", "STEP_MS"),
+                        help="include a completed eight-task airport run")
     args = parser.parse_args()
     app = Path(__file__).resolve().parent
     result = dict(map=make_map(args.evidence), replay=make_replay(args.evidence),
@@ -111,5 +158,7 @@ if __name__ == "__main__":
                   mapCommit="9c6eb30295c5716abbb0d30f0d8ddace348ee244")
     if args.training:
         result["training"] = json.loads(args.training.read_text(encoding="utf-8-sig"))
+    if args.run:
+        result["runs"] = [package_run(*run, app/"data"/"runs") for run in args.run]
     (app / "data/mission.json").write_text(json.dumps(result, ensure_ascii=False,
                                                      separators=(",", ":"))+"\n", encoding="utf-8")

@@ -1,4 +1,5 @@
 import json
+import hashlib
 import math
 import tempfile
 import threading
@@ -17,6 +18,13 @@ def robot(name="tinyRobot_0", x=2.0):
 
 
 class FleetTests(unittest.TestCase):
+    def test_packaged_trial_archives_match_manifest_hashes(self):
+        dataset = json.loads((ROOT / "data/mission.json").read_text(encoding="utf-8"))
+        for trial in dataset.get("runs", []):
+            archive = ROOT / trial["csv"].lstrip("/")
+            self.assertEqual(archive.parent, ROOT / "data/runs")
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), trial["csvSha256"])
+
     def test_bundled_trace_aligns_with_airport_map_and_recorded_endpoint(self):
         dataset = json.loads((ROOT / "data/mission.json").read_text(encoding="utf-8"))
         plan = dataset["map"]
@@ -78,6 +86,8 @@ class FleetTests(unittest.TestCase):
                 self.assertEqual(json.load(res), dict(enabled=False, connected=False,
                                                      updatedAt=None, robots=[]))
                 self.assertEqual(res.headers["Cache-Control"], "no-store")
+            with urlopen(base + "/data/runs/greedy-original.csv") as res:
+                self.assertEqual(res.read(), (ROOT / "data/runs/greedy-original.csv").read_bytes())
             with self.assertRaises(HTTPError) as error:
                 urlopen(base + "/server.py")
             self.assertEqual(error.exception.code, 404)

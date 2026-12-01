@@ -602,3 +602,30 @@ footer {
   background: #f5f6ee;
   color: #183b32;
 }
+
+.experiment-records {
+  display: grid;
+  min-width: 0;
+  gap: 18px;
+}
+
+.run-record h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+
+.run-record + .run-record {
+  margin-top: 20px;
+}
+
+.run-record dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  column-gap: 22px;
+}
+.run-download {
+  display: inline-block;
+  margin-top: .7rem;
+  color: #285548;
+  text-underline-offset: .18em;
+}

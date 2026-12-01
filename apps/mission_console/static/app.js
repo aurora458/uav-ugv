@@ -484,7 +484,35 @@ function switchPage(next) {
 $('tabMap').onclick = () => switchPage('map');
 $('tabExp').onclick = () => switchPage('exp');
 
+function renderRuns() {
+  const runs = Array.isArray(data.runs) ? data.runs : [];
+  const box = $('runs');
+  box.replaceChildren();
+  $('runsPanel').hidden = !runs.length;
+  for (const run of runs) {
+    const row = el('section');
+    row.className = 'run-record';
+    row.append(el('h3', run.label), facts([
+      ['已完成任务', number(run.completed, 0) + ' / ' + number(run.total, 0)],
+      ['总用时（仿真秒）', number(run.elapsedSimSeconds)],
+      ['三车合计里程（米）', number(run.totalDistanceMeters)],
+      ['任务发布跨度（仿真秒）', number(run.releaseWindowSeconds)],
+      ['物理仿真步长（毫秒）', number(run.physicsStepMs, 3)]
+    ]));
+    if (run.note) row.append(el('p', run.note));
+    if (typeof run.csv === 'string' && /^\/data\/runs\/[a-z][a-z0-9-]*\.csv$/.test(run.csv)) {
+      const download = el('a', '下载此轮 CSV');
+      download.href = run.csv;
+      download.download = '';
+      download.className = 'run-download';
+      row.append(download);
+    }
+    box.append(row);
+  }
+}
+
 function renderExperiments() {
+  renderRuns();
   const box = $('bench'), rows = data.benchmarks || [];
   box.replaceChildren();
   if (!rows.length)
@@ -541,6 +569,8 @@ function renderExperiments() {
     ]));
     for (const v of t.variants || []) {
       const pairs = [['训练步数', number(v.steps, 0)], ['随机种子', v.seed]];
+      if (v.host) pairs.push(['训练主机', v.host]);
+      if (v.phase) pairs.push(['模型阶段', v.phase]);
       if (finite(v.completedEpisodes))
         pairs.push(['完成回合', number(v.completedEpisodes, 0)]);
       if (finite(v.evaluatedEpisodes))
@@ -571,7 +601,7 @@ async function boot() {
   $('timeline').disabled = !canPlay;
   $('timeline').max = duration();
   $('source').textContent = data.sourceCommit ?
-      '源码版本 ' + String(data.sourceCommit).slice(0, 10) :
+      '底层基线 ' + String(data.sourceCommit).slice(0, 10) :
       '';
   renderExperiments();
   refreshMode();

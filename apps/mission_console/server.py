@@ -3,6 +3,7 @@ import argparse
 import csv
 import json
 import math
+import re
 import signal
 import threading
 import time
@@ -96,12 +97,14 @@ def create_server(port, store):
     class Handler(BaseHTTPRequestHandler):
         def send_content(self, with_body):
             path = urlsplit(self.path).path
+            archive = re.fullmatch(r"/data/runs/([a-z][a-z0-9-]*\.csv)", path)
+            asset = ("data/runs/" + archive[1], "text/csv; charset=utf-8") if archive else ASSETS.get(path)
             if path == "/api/live":
                 body = json.dumps(store.snapshot(), ensure_ascii=False,
                                   allow_nan=False).encode("utf-8")
                 mime = "application/json; charset=utf-8"
-            elif path in ASSETS:
-                filename, mime = ASSETS[path]
+            elif asset:
+                filename, mime = asset
                 try:
                     body = (ROOT / filename).read_bytes()
                 except FileNotFoundError:
@@ -113,6 +116,8 @@ def create_server(port, store):
             self.send_response(200)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(body)))
+            if archive:
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % archive[1])
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()

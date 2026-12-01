@@ -105,10 +105,17 @@
           </div>
         </div>
         <div class="layout">
-          <article class="card exp">
-            <h2>历史调度评估</h2>
-            <div id="bench"></div>
-          </article>
+          <div class="experiment-records">
+            <article id="runsPanel" class="card exp" hidden>
+              <h2>本次航站楼仿真记录</h2>
+              <p>每行对应一次独立运行。比较总用时前，请核对物理步长和任务发布跨度。</p>
+              <div id="runs"></div>
+            </article>
+            <article class="card exp">
+              <h2>历史调度评估</h2>
+              <div id="bench"></div>
+            </article>
+          </div>
           <aside class="card side">
             <h2>新训练记录</h2>
             <div id="training"></div>

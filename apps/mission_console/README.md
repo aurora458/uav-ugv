@@ -33,13 +33,14 @@ python3 server.py --live
 - 底图来自 Open-RMF `rmf_demos` 2.0.3 的官方机场。墙线使用建筑坐标的量尺换算为米，导航边来自生成的 L1 各车队导航图。派生数据随附上游许可证。[地图源码](https://github.com/open-rmf/rmf_demos/tree/9c6eb30295c5716abbb0d30f0d8ddace348ee244/rmf_demos_maps/maps/airport_terminal) · [Apache License 2.0](data/RMF-LICENSE.txt)
 - 回放记录了 Gazebo Classic 11.10.2 和 ROS 2 Humble 中的一次官方机场导航。任务 `direct_4850a52a-4fd4-47b3-bc53-6db6e5bde01f` 由 `tinyRobot_0` 从 `s03` 执行至 `junction_n05`。时间轴使用采样时钟，其末帧距目标约 0.120 米。车队随后确认命令 9 已到站。
 - 历史对照指标来自原项目的结果表。「任务数方差」是原分析代码用三个机器人的最终任务数计算的指标。原脚本按文件枚举顺序取每组前五份有效数据。原作者的 PPO 权重和运行种子未随仓库公开。若页面带有新训练记录，所列步数和评估回合来自这次重训的快照，训练环境为仓库的 `MockRMFEnv`。[原项目实验表](https://github.com/Jintao-Zhu/uav-ugv/blob/96bd78e3e6d554f9d464e5c8031df826026c68eb/data_collect/analysis_results/experiment_results_table.md)
-- 随附的训练快照取自两个节点各 50,000 步时的检查点。训练种子为 42，另外用 1000–1009 十个种子做确定性评估，两份检查点均在每个回合完成了八项任务。两个节点在该提交中导入同一个训练环境，前 10,000 步的策略参数哈希也相同。该结果验证了重训流程，原始消融效果仍需相应权重和运行清单核对。
+- 这次以种子 42 重训，另外用 1000–1009 十个种子做确定性评估。Ubuntu 内两个节点各 50,000 步的检查点均在十个回合中完成全部八项。完整训练在 Windows CPU 上直接使用原节点的训练方法及回调，ROS 日志和结束通知由本地适配器提供。「新训练记录」列出重载最终权重后的评估。两个节点在该提交中使用同一个训练环境，Ubuntu 中前 10,000 步的策略参数哈希也相同。
+- 默认机场入口实际选择 PPO 的无队列重排版本。新训练的最终权重在 Ubuntu 中由原推理节点加载，一轮完成 8/8 项，耗时 573.70 仿真秒，三车合计 411.19 米。此次用独立中继将原站点通知按每 20 个仿真秒释放，ODE 步长为 5 毫秒。先前采用原墙钟发布器、1 毫秒步长的贪心试验也完成了 8/8，其八项通知的发布跨度只有 20 仿真秒。实验页分别列出各轮的物理条件，并提供原始 CSV 下载。[PPO 原始记录](data/runs/ppo-no-sort.csv) · [原发布设置的贪心记录](data/runs/greedy-original.csv)
 
 ## 验证
 
 ```bash
 cd apps/mission_console
-python -m unittest test_server
+python -m unittest
 ```
 
-`build_dataset.py` 可用 PyYAML 从原始机场地图、导出的导航图、任务响应、到站日志和两段实测轨迹重新生成 `data/mission.json`。运行应用只需随附的数据包。非实时模式的 `/api/live` 会明确返回 `enabled=false`。
+`build_dataset.py` 可用 PyYAML 从原始机场地图、导出的导航图、任务响应、到站日志和两段实测轨迹重新生成 `data/mission.json`。可重复指定 `--run 策略名 记录器CSV 物理步长毫秒`，归档该轮首次记录到 8/8 时的仿真用时、三车合计里程和原 CSV 的 SHA-256。任务发布跨度按记录器中首次非零到首次八项的两行计算，采样间隔为五个仿真秒。运行应用只需随附的数据包。非实时模式的 `/api/live` 会明确返回 `enabled=false`。

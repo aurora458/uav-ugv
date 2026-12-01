@@ -1,0 +1,2 @@
+# Recorder CSV checksums refer to the original bytes, including CRLF.
+data/runs/*.csv -text whitespace=trailing-space,space-before-tab,cr-at-eol
