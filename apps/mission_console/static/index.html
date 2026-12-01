@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>机场协同实验台</title>
+    <link rel="stylesheet" href="./app.css">
+    <script defer src="./app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="shell nav">
+        <span class="brand">
+          <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">
+            <rect width="34" height="34" rx="8" fill="#e78057"/>
+            <path d="m6 24 10-17h3l9 17h-6l-5-9-5 9zm9-2h4v4h-4z" fill="#173a32"/>
+          </svg>
+          机场协同实验台
+        </span>
+        <nav aria-label="主导航">
+          <button id="tabMap" aria-current="page">机场态势</button>
+          <button id="tabExp">实验对照</button>
+        </nav>
+        <small class="wordmark">AIRFIELD LAB</small>
+      </div>
+    </header>
+    <main class="shell">
+      <section id="mapPage">
+        <div class="intro">
+          <div>
+            <h1>机场态势</h1>
+            <p id="introText">查看机场导航路网与任务回放轨迹。</p>
+          </div>
+          <div class="seg" aria-label="数据模式">
+            <button id="replayMode" aria-pressed="true">任务回放</button>
+            <button id="liveMode" aria-pressed="false">实时态势</button>
+          </div>
+        </div>
+        <div class="layout">
+          <article class="card mapcard">
+            <div class="cardhead">
+              <div class="heading">
+                <i></i>
+                <h2>机场导航地图</h2>
+              </div>
+              <span class="mono" id="mapTag">任务回放</span>
+            </div>
+            <div class="mapframe">
+              <canvas id="map" aria-label="机场导航地图与机器人位置"></canvas>
+              <span class="north" aria-hidden="true">
+                ▲
+                <br>
+                N
+              </span>
+              <div class="maptools">
+                <button title="放大地图" aria-label="放大地图" id="zoomIn">＋</button>
+                <button title="缩小地图" aria-label="缩小地图" id="zoomOut">−</button>
+                <button title="聚焦任务轨迹" aria-label="聚焦任务轨迹" id="focus">◎</button>
+                <button title="复位地图" aria-label="复位地图" id="reset">⛶</button>
+              </div>
+              <div class="legend">
+                <span>
+                  <b></b>
+                  导航路网
+                </span>
+                <span id="routeLegend">
+                  <b></b>
+                  实测轨迹
+                </span>
+              </div>
+              <div id="mapMessage" role="status">正在载入地图…</div>
+            </div>
+            <div id="player" class="player">
+              <button id="play" disabled>▶ 播放</button>
+              <label class="sr" for="timeline">回放进度</label>
+              <input type="range" id="timeline" min="0" max="0" step="any" value="0" disabled>
+              <output id="timer">0:00 / 0:00</output>
+              <select id="speed" aria-label="回放倍速">
+                <option value="1">1×</option>
+                <option value="2">2×</option>
+                <option value="4">4×</option>
+              </select>
+            </div>
+            <div id="liveBar" hidden role="status"></div>
+            <div id="liveExperiment" hidden></div>
+          </article>
+          <aside class="card side">
+            <h2 id="detailTitle">任务记录</h2>
+            <div id="fleetPicker" hidden>
+              <p id="fleetSummary"></p>
+              <label for="robotSelect">查看机器人</label>
+              <select id="robotSelect"></select>
+            </div>
+            <div id="details" aria-live="polite">
+              <p>正在载入任务…</p>
+            </div>
+          </aside>
+        </div>
+      </section>
+      <section hidden id="expPage">
+        <div class="intro">
+          <div>
+            <h1>实验对照</h1>
+            <p>分别查看历史评估、新训练记录与实际到站结果。</p>
+          </div>
+        </div>
+        <div class="layout">
+          <article class="card exp">
+            <h2>历史调度评估</h2>
+            <div id="bench"></div>
+          </article>
+          <aside class="card side">
+            <h2>新训练记录</h2>
+            <div id="training"></div>
+            <hr>
+            <h2>实际到站</h2>
+            <div id="arrival"></div>
+          </aside>
+        </div>
+      </section>
+      <footer>
+        机场协同实验台
+        <span id="source"></span>
+      </footer>
+    </main>
+  </body>
+</html>
