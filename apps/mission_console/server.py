@@ -21,6 +21,10 @@ ASSETS = {
     "/app.css": ("static/app.css", "text/css; charset=utf-8"),
     "/data/mission.json": ("data/mission.json", "application/json; charset=utf-8"),
 }
+PUBLISHED_MODELS = {
+    "/models/ppo-no-sort.zip": "ppo-no-sort.zip",
+    "/models/ppo-full-best.zip": "ppo-full-best.zip",
+}
 MODES = ("空闲", "充电", "行驶中", "暂停", "等待", "紧急停止", "返航", "停靠",
          "适配器错误", "清洁")
 
@@ -99,6 +103,9 @@ def create_server(port, store):
             path = urlsplit(self.path).path
             archive = re.fullmatch(r"/data/runs/([a-z][a-z0-9-]*\.csv)", path)
             asset = ("data/runs/" + archive[1], "text/csv; charset=utf-8") if archive else ASSETS.get(path)
+            attachment = archive[1] if archive else PUBLISHED_MODELS.get(path)
+            if path in PUBLISHED_MODELS:
+                asset = ("reproduction/" + attachment, "application/zip")
             if path == "/api/live":
                 body = json.dumps(store.snapshot(), ensure_ascii=False,
                                   allow_nan=False).encode("utf-8")
@@ -116,8 +123,8 @@ def create_server(port, store):
             self.send_response(200)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(body)))
-            if archive:
-                self.send_header("Content-Disposition", 'attachment; filename="%s"' % archive[1])
+            if attachment:
+                self.send_header("Content-Disposition", 'attachment; filename="%s"' % attachment)
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()

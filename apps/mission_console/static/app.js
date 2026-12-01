@@ -468,6 +468,7 @@ function switchMode(next) {
 $('replayMode').onclick = () => switchMode('replay');
 $('liveMode').onclick = () => switchMode('live');
 function switchPage(next) {
+  if (next !== 'exp') stopRun();
   stop();
   page = next;
   const map = page === 'map';
@@ -484,8 +485,135 @@ function switchPage(next) {
 $('tabMap').onclick = () => switchPage('map');
 $('tabExp').onclick = () => switchPage('exp');
 
+const runFile = /^\/data\/runs\/[a-z][a-z0-9-]*\.csv$/;
+let runSamples = [];
+let runIndex = 0;
+let runFrame = 0;
+let runRequest = 0;
+let runChoices = [];
+
+function readRunCsv(csv) {
+  // The telemetry exporter writes single-line numeric and text fields.
+  const lines = csv.replace(/^\uFEFF/, '').trim().split(/\r?\n/);
+  function cells(line) {
+    return Array.from((line + ',').matchAll(/(?:"((?:[^"]|"")*)"|([^",]*)),/g),
+                      match => (match[1] ?? match[2]).replace(/""/g, '"').trim());
+  }
+  const headers = cells(lines.shift());
+  const columns = ['total_experiment_time', 'total_tasks', 'completed_tasks', 'total_movement_distance']
+      .map(name => headers.indexOf(name));
+  if (columns.includes(-1)) throw Error('CSV 缺少时间、任务数或里程列。');
+  const points = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const row = cells(line);
+    const values = columns.map(i => row[i] ? Number(row[i]) : NaN);
+    const [time, released, completed, distance] = values;
+    const previous = points[points.length - 1];
+    if (!values.every(finite) || time < 0 || distance < 0 ||
+        !Number.isInteger(released) || !Number.isInteger(completed) ||
+        completed < 0 || released > 8 || completed > released ||
+        (previous && (time < previous.time || released < previous.released || completed < previous.completed))) {
+      throw Error('CSV 包含无效采样。');
+    }
+    points.push({time, released, completed, distance});
+    if (released === 8 && completed === 8) return points;
+  }
+  throw Error('CSV 尚无完整的 8/8 采样。');
+}
+
+function stopRun() {
+  cancelAnimationFrame(runFrame);
+  runFrame = 0;
+  $('runPlay').textContent = '▶ 播放';
+}
+
+function chartX(point) {
+  const first = runSamples[0].time;
+  const span = runSamples[runSamples.length - 1].time - first;
+  return span ? 1000 * (point.time - first) / span : 0;
+}
+
+function selectSample(index) {
+  runIndex = index;
+  const p = runSamples[index];
+  $('sampleSeek').value = index;
+  $('sampleSeek').setAttribute('aria-valuetext', number(p.time) + ' 仿真秒');
+  $('runTime').textContent = number(p.time) + ' 秒';
+  $('runReleased').textContent = p.released + ' / 8';
+  $('runCompleted').textContent = p.completed + ' / 8';
+  $('runDistance').textContent = number(p.distance) + ' m';
+  for (const attr of ['x1', 'x2']) $('sampleCursor').setAttribute(attr, chartX(p));
+}
+
+async function loadRun() {
+  stopRun();
+  const request = ++runRequest;
+  const run = runChoices[Number($('runChoice').value)];
+  runSamples = [];
+  $('runPlayback').hidden = true;
+  $('runRetry').hidden = true;
+  $('runLoad').textContent = '正在读取采样记录…';
+  try {
+    const response = await fetch(run.csv, {signal: AbortSignal.timeout(12000)});
+    if (!response.ok) throw Error('无法读取此轮 CSV。');
+    const points = readRunCsv(await response.text());
+    if (request !== runRequest) return;
+    runSamples = points;
+    const first = points[0], last = points[points.length - 1];
+    for (const key of ['released', 'completed']) {
+      let path = 'M0 ' + (99 - first[key] * 12.25);
+      for (const point of points.slice(1)) path += ' H' + chartX(point) + ' V' + (99 - point[key] * 12.25);
+      $(key + 'Path').setAttribute('d', path);
+    }
+    $('runFirst').textContent = number(first.time) + ' 仿真秒';
+    $('runLast').textContent = number(last.time) + ' 仿真秒';
+    $('sampleSeek').max = points.length - 1;
+    selectSample(0);
+    $('runPlayback').hidden = false;
+    $('runLoad').textContent = '';
+  } catch (error) {
+    if (request !== runRequest) return;
+    $('runLoad').textContent = error.message.startsWith('CSV') ? error.message : '无法读取此轮 CSV，请重试。';
+    $('runRetry').hidden = false;
+  }
+}
+
+$('runChoice').onchange = $('runRetry').onclick = loadRun;
+$('sampleSeek').oninput = event => { stopRun(); selectSample(Number(event.target.value)); };
+$('runPlay').onclick = () => {
+  if (runFrame) { stopRun(); return; }
+  if (!runSamples.length) return;
+  if (runIndex === runSamples.length - 1) selectSample(0);
+  const start = performance.now(), initialTime = runSamples[runIndex].time;
+  $('runPlay').textContent = 'Ⅱ 暂停';
+  function advance(now) {
+    const target = initialTime + (now - start) * .01;
+    let index = runIndex;
+    while (index + 1 < runSamples.length && runSamples[index + 1].time <= target) index++;
+    if (index !== runIndex) selectSample(index);
+    if (index === runSamples.length - 1) stopRun();
+    else runFrame = requestAnimationFrame(advance);
+  }
+  runFrame = requestAnimationFrame(advance);
+};
+
+function prepareRunReplay(runs) {
+  runChoices = runs.filter(run => run.completed === 8 && run.total === 8 && runFile.test(run.csv));
+  $('progressPanel').hidden = !runChoices.length;
+  const menu = $('runChoice');
+  menu.replaceChildren();
+  runChoices.forEach((run, i) => {
+    const option = el('option', run.label);
+    option.value = i;
+    menu.append(option);
+  });
+  if (runChoices.length) loadRun();
+}
+
 function renderRuns() {
   const runs = Array.isArray(data.runs) ? data.runs : [];
+  prepareRunReplay(runs);
   const box = $('runs');
   box.replaceChildren();
   $('runsPanel').hidden = !runs.length;
@@ -500,7 +628,7 @@ function renderRuns() {
       ['物理仿真步长（毫秒）', number(run.physicsStepMs, 3)]
     ]));
     if (run.note) row.append(el('p', run.note));
-    if (typeof run.csv === 'string' && /^\/data\/runs\/[a-z][a-z0-9-]*\.csv$/.test(run.csv)) {
+    if (runFile.test(run.csv)) {
       const download = el('a', '下载此轮 CSV');
       download.href = run.csv;
       download.download = '';
@@ -576,6 +704,15 @@ function renderExperiments() {
       if (finite(v.evaluatedEpisodes))
         pairs.push(['评估回合', number(v.evaluatedEpisodes, 0)]);
       training.append(el('h3', v.label), facts(pairs));
+      const archive = v.modelUrl;
+      if (typeof archive === 'string' && /^\/models\/[a-z][a-z0-9-]*\.zip$/.test(archive)) {
+        const link = el('a', '下载此模型权重（ZIP）');
+        link.href = archive;
+        link.download = '';
+        link.className = 'run-download';
+        link.setAttribute('aria-label', '下载' + v.label + '（' + v.phase + '）权重');
+        training.append(link);
+      }
     }
   }
   const arrival = $('arrival'), r = record();

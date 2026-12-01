@@ -1,0 +1,198 @@
+{
+  "no-sort": {
+    "file": "ppo-no-sort.zip",
+    "sha256": "c240031b3ca6c52054ffb46146d1b9d92e703cdef5c0d268124346b57d229f4f",
+    "steps": 1001472,
+    "trainingSeed": 42,
+    "heldOut": [
+      {
+        "seed": 1000,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 217,
+        "reward": 169.04060395726572,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1001,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 196,
+        "reward": 124.83304007460913,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1002,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 201,
+        "reward": 135.89308501709624,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1003,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 205,
+        "reward": 144.40276094801533,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1004,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 201,
+        "reward": 135.54856800294766,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1005,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 187,
+        "reward": 105.69271221393164,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1006,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 186,
+        "reward": 99.60730734012363,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1007,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 206,
+        "reward": 146.39164667159127,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1008,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 270,
+        "reward": 278.8506597571518,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1009,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 191,
+        "reward": 113.91463052788079,
+        "terminated": true,
+        "truncated": false
+      }
+    ]
+  },
+  "full": {
+    "file": "ppo-full-best.zip",
+    "sha256": "ab48d98ba4b2b290d0a75f79c3fe3422fcd1ec9ae811f2a967c6ce4292e23950",
+    "steps": 75000,
+    "trainingSeed": 42,
+    "heldOut": [
+      {
+        "seed": 1000,
+        "reward": 1172.3311293041377,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 708,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1001,
+        "reward": 960.0753251147321,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 616,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1002,
+        "reward": 665.3846880180424,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 462,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1003,
+        "reward": 698.4906768165534,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 478,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1004,
+        "reward": 581.5164409106511,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 430,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1005,
+        "reward": 914.0505242162972,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 586,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1006,
+        "reward": 522.9089561559401,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 398,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1007,
+        "reward": 1056.3541027399745,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 657,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1008,
+        "reward": 740.2137163818448,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 502,
+        "terminated": true,
+        "truncated": false
+      },
+      {
+        "seed": 1009,
+        "reward": 827.3695388031189,
+        "completed": 8,
+        "tasks": 8,
+        "steps": 542,
+        "terminated": true,
+        "truncated": false
+      }
+    ]
+  }
+}

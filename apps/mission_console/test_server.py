@@ -88,6 +88,22 @@ class FleetTests(unittest.TestCase):
                 self.assertEqual(res.headers["Cache-Control"], "no-store")
             with urlopen(base + "/data/runs/greedy-original.csv") as res:
                 self.assertEqual(res.read(), (ROOT / "data/runs/greedy-original.csv").read_bytes())
+            manifest = json.loads((ROOT / "reproduction/models.json").read_text(encoding="utf-8"))
+            dataset = json.loads((ROOT / "data/mission.json").read_text(encoding="utf-8"))
+            published = {v["checkpointSha256"]: v["modelUrl"]
+                         for v in dataset["training"]["variants"] if "modelUrl" in v}
+            self.assertEqual(len(published), 2)
+            for model in manifest.values():
+                with urlopen(base + published[model["sha256"]]) as res:
+                    self.assertEqual(res.headers["Content-Type"], "application/zip")
+                    self.assertEqual(res.headers["Content-Disposition"],
+                                     'attachment; filename="%s"' % model["file"])
+                    self.assertEqual(hashlib.sha256(res.read()).hexdigest(), model["sha256"])
+            for path in ("/models/unknown.zip", "/models/models.json",
+                         "/models/../reproduction/ppo-no-sort.zip"):
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(base + path)
+                self.assertEqual(error.exception.code, 404)
             with self.assertRaises(HTTPError) as error:
                 urlopen(base + "/server.py")
             self.assertEqual(error.exception.code, 404)

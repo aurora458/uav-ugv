@@ -143,6 +143,25 @@ def package_run(label, filename, step, archive_dir):
     return result
 
 
+def read_training(report, model_dir):
+    training = json.loads(report.read_text(encoding="utf-8-sig"))
+    published = json.loads((model_dir / "models.json").read_text(encoding="utf-8"))
+    downloads = {}
+    for model in published.values():
+        name = model["file"]
+        if not re.fullmatch(r"[a-z][a-z0-9-]*\.zip", name):
+            raise ValueError("Unexpected published model filename: " + name)
+        checksum = hashlib.sha256((model_dir / name).read_bytes()).hexdigest()
+        if checksum != model["sha256"]:
+            raise ValueError("Published model does not match its evaluation: " + name)
+        downloads[checksum] = "/models/" + name
+    for row in training["variants"]:
+        model_url = downloads.get(row.get("checkpointSha256"))
+        if model_url:
+            row["modelUrl"] = model_url
+    return training
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
@@ -157,7 +176,7 @@ if __name__ == "__main__":
                   sourceCommit="96bd78e3e6d554f9d464e5c8031df826026c68eb",
                   mapCommit="9c6eb30295c5716abbb0d30f0d8ddace348ee244")
     if args.training:
-        result["training"] = json.loads(args.training.read_text(encoding="utf-8-sig"))
+        result["training"] = read_training(args.training, app / "reproduction")
     if args.run:
         result["runs"] = [package_run(*run, app/"data"/"runs") for run in args.run]
     (app / "data/mission.json").write_text(json.dumps(result, ensure_ascii=False,

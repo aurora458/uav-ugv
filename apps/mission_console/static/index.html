@@ -106,6 +106,37 @@
         </div>
         <div class="layout">
           <div class="experiment-records">
+            <article id="progressPanel" class="card exp" hidden>
+              <h2>八任务进度回放</h2>
+              <label for="runChoice">运行记录</label>
+              <select id="runChoice"></select>
+              <p id="runLoad" role="status"></p>
+              <button id="runRetry" hidden>重新载入</button>
+              <div id="runPlayback" hidden>
+                <div class="run-metrics">
+                  <div>已发布<strong id="runReleased"></strong></div>
+                  <div>已完成<strong id="runCompleted"></strong></div>
+                  <div>三车合计里程<strong id="runDistance"></strong></div>
+                </div>
+                <div class="run-chart">
+                  <span class="run-y" aria-hidden="true">8<br>4<br>0</span>
+                  <svg id="stepChart" viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="已发布和已完成任务数随仿真时间的阶梯图">
+                    <path class="gridlines" d="M0 1H1000 M0 50H1000 M0 99H1000"/>
+                    <path id="releasedPath"></path>
+                    <path id="completedPath"></path>
+                    <line id="sampleCursor" y1="0" y2="100"></line>
+                  </svg>
+                </div>
+                <div class="run-axis"><span id="runFirst"></span><span id="runLast"></span></div>
+                <p class="run-key">橙色实线为已发布，绿色虚线为已完成。播放速度为 10 倍。</p>
+                <div class="run-controls">
+                  <button id="runPlay" title="以 10 倍仿真速度播放">▶ 播放</button>
+                  <label for="sampleSeek" class="sr">选择采样时间</label>
+                  <input type="range" id="sampleSeek" min="0" step="1" value="0">
+                  <output id="runTime" for="sampleSeek"></output>
+                </div>
+              </div>
+            </article>
             <article id="runsPanel" class="card exp" hidden>
               <h2>本次航站楼仿真记录</h2>
               <p>每行对应一次独立运行。比较总用时前，请核对物理步长和任务发布跨度。</p>
@@ -119,6 +150,7 @@
           <aside class="card side">
             <h2>新训练记录</h2>
             <div id="training"></div>
+            <a class="run-download" href="https://github.com/aurora458/uav-ugv/blob/main/apps/mission_console/reproduction/README.md">在 GitHub 查看模型复现说明</a>
             <hr>
             <h2>实际到站</h2>
             <div id="arrival"></div>
