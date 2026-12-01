@@ -627,7 +627,7 @@ $('runPlay').onclick = () => {
 };
 
 function prepareRunReplay(runs) {
-  runChoices = runs.filter(run => run.completed === 8 && run.total === 8 && runFile.test(run.csv));
+  runChoices = runs.filter(run => run.status !== 'observed' && run.completed === 8 && run.total === 8 && runFile.test(run.csv));
   $('progressPanel').hidden = !runChoices.length;
   const menu = $('runChoice');
   menu.replaceChildren();
@@ -648,11 +648,12 @@ function renderRuns() {
   for (const run of runs) {
     const row = el('section');
     row.className = 'run-record';
-    row.append(el('h3', run.label), facts([
-      ['已完成任务', number(run.completed, 0) + ' / ' + number(run.total, 0)],
-      ['总用时（仿真秒）', number(run.elapsedSimSeconds)],
+    const observed = run.status === 'observed';
+    row.append(el('h3', observed ? run.label + ' · 观察截止' : run.label), facts([
+      [observed ? '已完成 / 已发布' : '已完成任务', number(run.completed, 0) + ' / ' + number(run.total, 0)],
+      [observed ? '截至末次采样的观察时长（仿真秒）' : '总用时（仿真秒）', number(run.elapsedSimSeconds)],
       ['三车合计里程（米）', number(run.totalDistanceMeters)],
-      ['任务发布跨度（仿真秒）', number(run.releaseWindowSeconds)],
+      ['任务发布跨度（仿真秒）', observed && run.releaseWindowSeconds == null ? '尚未发布全部八项' : number(run.releaseWindowSeconds)],
       ['物理仿真步长（毫秒）', number(run.physicsStepMs, 3)]
     ]));
     if (run.note) row.append(el('p', run.note));
@@ -707,7 +708,7 @@ function renderExperiments() {
     }
     wrap.append(table);
     box.append(
-        chart, wrap, el('p', '任务数方差按三台车最终分配的任务数计算。'));
+        chart, wrap, el('p', '任务数方差按三台车最终收到的完成回执数计算。'));
   }
   const t = data.training, training = $('training');
   training.replaceChildren();

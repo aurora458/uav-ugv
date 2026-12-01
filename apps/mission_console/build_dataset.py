@@ -3,15 +3,14 @@ import argparse
 import ast
 import csv
 import hashlib
+import io
 import json
 import math
 import re
 from pathlib import Path
 
-import yaml
-
-
 def read_yaml(path):
+    import yaml
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
@@ -101,40 +100,76 @@ def make_benchmarks(repo):
     return rows
 
 
-def summarize_run(label, csv_path, physics_step_ms):
-    path = Path(csv_path)
+def summarize_run(label, csv_path, physics_step_ms, observation_note=None):
+    return summarize_snapshot(label, Path(csv_path).read_bytes(), physics_step_ms, observation_note)
+
+
+def summarize_snapshot(label, contents, physics_step_ms, observation_note=None):
+    step = float(physics_step_ms)
+    if not math.isfinite(step) or step <= 0:
+        raise ValueError("Physics step must be positive and finite")
+    if observation_note is not None and not observation_note.strip():
+        raise ValueError("An observation requires an explanation")
+
     first_notification = None
     all_notified = None
-    with path.open(encoding="utf-8-sig", newline="") as stream:
-        for row in csv.DictReader(stream):
+    latest = None
+    stream = io.StringIO(contents.decode("utf-8-sig"), newline="")
+    reader = csv.DictReader(stream)
+    required = {"total_tasks", "completed_tasks", "total_experiment_time", "total_movement_distance"}
+    if not required.issubset(reader.fieldnames or ()):
+        raise ValueError("Recorder CSV is missing required columns")
+    for row in reader:
+        # A running recorder may leave a final row without all its fields.
+        if None in row or any(value is None or not value.strip() for value in row.values()):
+            continue
+        try:
             issued = int(row["total_tasks"])
+            completed = int(row["completed_tasks"])
             elapsed = float(row["total_experiment_time"])
-            if first_notification is None and issued:
-                first_notification = elapsed
-            if issued == 8 and all_notified is None:
-                all_notified = elapsed
-            if issued == 8 and int(row["completed_tasks"]) == 8:
-                summary = dict(label=label, completed=8, total=8, elapsedSimSeconds=elapsed,
-                            totalDistanceMeters=float(row["total_movement_distance"]),
-                            releaseWindowSeconds=round(all_notified-first_notification, 2),
-                            physicsStepMs=float(physics_step_ms),
-                            csvSha256=hashlib.sha256(path.read_bytes()).hexdigest())
-                return summary
-    raise ValueError("Missing an eight-task completion record: " + str(path))
+            distance = float(row["total_movement_distance"])
+        except ValueError:
+            if observation_note is not None:
+                continue
+            raise
+        if not (0 <= completed <= issued <= 8 and math.isfinite(elapsed) and elapsed >= 0
+                and math.isfinite(distance) and distance >= 0):
+            if observation_note is not None:
+                continue
+            raise ValueError("Invalid recorder sample")
+        if issued and first_notification is None:
+            first_notification = elapsed
+        if issued == 8 and all_notified is None:
+            all_notified = elapsed
+        latest = (completed, issued, elapsed, distance)
+        if completed == 8:
+            if observation_note is not None:
+                raise ValueError("Observed run reached 8/8; archive it with --run")
+            break
+    if latest is None:
+        raise ValueError("No valid recorder samples")
+    completed, issued, elapsed, distance = latest
+    if observation_note is None and completed != 8:
+        raise ValueError("Missing an eight-task completion record")
+    result = dict(label=label, completed=completed, total=issued, elapsedSimSeconds=elapsed,
+                  totalDistanceMeters=distance, releaseWindowSeconds=None if all_notified is None
+                  else round(all_notified - first_notification, 2), physicsStepMs=step,
+                  csvSha256=hashlib.sha256(contents).hexdigest())
+    if observation_note is not None:
+        result.update(status="observed", note=observation_note.strip())
+    return result
 
 
-def package_run(label, filename, step, archive_dir):
+def package_run(label, filename, step, archive_dir, observation_note=None):
     source = Path(filename).resolve()
-    result = summarize_run(label, source, step)
+    contents = source.read_bytes()
+    result = summarize_snapshot(label, contents, step, observation_note)
     checksum = result["csvSha256"]
     name = source.name if source.parent == archive_dir and re.fullmatch(
         r"[a-z][a-z0-9-]*\.csv", source.name) else "run-" + checksum[:16] + ".csv"
     archive_dir.mkdir(exist_ok=True)
     target = archive_dir / name
     if source != target:
-        contents = source.read_bytes()
-        if hashlib.sha256(contents).hexdigest() != checksum:
-            raise ValueError("The recorder file changed during export: " + str(source))
         if target.exists() and target.read_bytes() != contents:
             raise ValueError("A different archive already uses this name: " + name)
         if not target.exists():
@@ -169,6 +204,9 @@ if __name__ == "__main__":
     parser.add_argument("--run", nargs=3, action="append", default=[],
                         metavar=("LABEL", "RECORDER_CSV", "STEP_MS"),
                         help="include a completed eight-task airport run")
+    parser.add_argument("--observed-run", nargs=4, action="append", default=[],
+                        metavar=("LABEL", "RECORDER_CSV", "STEP_MS", "NOTE"),
+                        help="include a recorder snapshot that stopped before 8/8")
     args = parser.parse_args()
     app = Path(__file__).resolve().parent
     result = dict(map=make_map(args.evidence), replay=make_replay(args.evidence),
@@ -177,7 +215,10 @@ if __name__ == "__main__":
                   mapCommit="9c6eb30295c5716abbb0d30f0d8ddace348ee244")
     if args.training:
         result["training"] = read_training(args.training, app / "reproduction")
-    if args.run:
-        result["runs"] = [package_run(*run, app/"data"/"runs") for run in args.run]
+    if args.run or args.observed_run:
+        archive_dir = app / "data" / "runs"
+        result["runs"] = [package_run(*run, archive_dir) for run in args.run]
+        result["runs"].extend(package_run(label, filename, step, archive_dir, note)
+                              for label, filename, step, note in args.observed_run)
     (app / "data/mission.json").write_text(json.dumps(result, ensure_ascii=False,
                                                      separators=(",", ":"))+"\n", encoding="utf-8")

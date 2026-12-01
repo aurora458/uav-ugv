@@ -10,7 +10,7 @@
 
 1. **通知与分配。** 原 `image_processing/auto_send_waypoints` 按固定顺序生成八条站点通知，模拟无人机上报。调度端分别使用 `rl_dispatcher_node_version_1`（无队列重排 PPO）、`rl_dispatcher_node`（完整 PPO）、`tan_xin`（贪心）或 `round_robin`（轮询）。两种 PPO 使用本次重训并校验哈希的检查点。[模型来源与选择](README.md)
 2. **导航与到站。** 原单点服务 `/submit_single_nav_task` 将调度决定转换为 RMF 导航请求。RMF 车队适配器接单，三台 DeliveryRobot 在 Gazebo 航站楼中行驶。八站使用无碰撞的 1 米显示方块，替代作者未提供的 `RedCube` 资源。
-3. **完成与记录。** 原任务监控节点根据车队状态处理到站，移除相应 Gazebo 实体并发出完成消息。原 CSV 记录器写入完成数、仿真时间和三车累计里程；来宾副本调整了输出目录。复核时同时查看 RMF 受理、Gazebo 移除、记录器回执和车辆位移，避免把接单误判为到站。
+3. **完成与记录。** 原监控节点遍历配送车队。在某个站点首次检测到 2 米内有车时，它记下一个符合条件的车号。该站连续 5 秒有车处于范围内，即触发 Gazebo 实体移除，并用先前记下的车号发出完成回执。中途有其他车辆接替也可满足距离条件。CSV 中的各车任务数按这些回执累加，实际派单车号另见调度器和 RMF 日志。本次来宾副本调整了记录器的输出目录。[原任务监控器](../../../robot_dispose_adapter/src/task_monitor.cpp) · [原实验记录器](../../../data_collect/data_collect/data_recorder_node.py)
 
 ## 为什么统一两处时间设置
 
