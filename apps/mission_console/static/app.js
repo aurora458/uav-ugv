@@ -60,7 +60,11 @@ const record = () => data.replay || {};
 const samples = () => record().samples || [];
 const duration = () => Number(record().duration) || 0;
 const robots = () => Array.isArray(live.robots) ? live.robots : [];
-const stale = t => !finite(t) || Date.now() / 1000 - t > 15;
+function stale(t, snapshot = live) {
+  if (!finite(t) || !finite(snapshot.serverTime)) return true;
+  const elapsed = (performance.now() - snapshot.receivedAt) / 1000;
+  return snapshot.serverTime + elapsed - t > 15;
+}
 function stop() {
   playing = false;
   cancelAnimationFrame(frameId);
@@ -432,15 +436,18 @@ async function readLive() {
     cache: 'no-store', signal: AbortSignal.timeout(6500)
   });
   if (!res.ok) throw Error();
-  return res.json();
+  // HTTP Date and receipt timestamps come from the same server clock.
+  const receivedAt = performance.now();
+  const serverTime = Date.parse(res.headers.get('Date')) / 1000;
+  return {...await res.json(), receivedAt, serverTime};
 }
 
 async function detectFleet() {
   try {
     const snapshot = await readLive();
-    if (explicitMode || !snapshot.enabled || !snapshot.connected || stale(snapshot.updatedAt)) return;
+    if (explicitMode || !snapshot.enabled || !snapshot.connected || stale(snapshot.updatedAt, snapshot)) return;
     if (!Array.isArray(snapshot.robots) || !snapshot.robots.some(
-        robot => validPoint(robot) && !stale(robot.updatedAt ?? snapshot.updatedAt))) return;
+        robot => validPoint(robot) && !stale(robot.updatedAt ?? snapshot.updatedAt, snapshot))) return;
     live = snapshot;
     switchMode('live');
   } catch {
